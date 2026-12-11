@@ -1,0 +1,399 @@
+---
+title: "Project 5: Auditing a List"
+subtitle: "Systematic, Stratified, or Cluster? Heights of 2025 VNL Players"
+author: "Kenson Le https://github.com/kensoonn/stat410-project"
+format:
+  pdf:
+    toc: false
+    pdf-engine: xelatex
+    geometry: margin=1in
+    fig-width: 6
+    fig-height: 3.5
+execute:
+  warning: false
+  message: false
+---
+
+## Overview
+
+This report takes an existing list, the official team rosters from the 2025
+men's Volleyball Nations League (VNL), and uses it to compare two sampling
+designs for estimating the **mean height of the players**:
+
+1. **Systematic sampling:** every 14th player from a random start.
+2. **Stratified sampling by position**, with proportional allocation.
+
+Before relying on the systematic sample, I check whether the list order has any
+periodicity that could bias it. Because I have the whole list, I can compute the
+**exact** variance of each design as well as the variance estimated from a single sample,
+and compare the two designs on the same quantity with the same sample size, $n = 14$.
+
+```{r setup}
+set.seed(2025)
+```
+
+## 1. The list and how I accessed it
+
+The list comes from the official FIVB team registration forms printed
+in the 2025 VNL daily bulletins, which give every player's shirt number,
+position, birth date and height. I used three pool bulletins: Québec City
+(week 1), Chicago (week 2) and Ljubljana (week 3). When a team appeared in more
+than one bulletin, I used its most recent roster.
+
+The list covers **14 national teams with 14 players each**. Cuba, Iran, Japan and
+Türkiye are not included because their bulletins were not publicly available,
+so the population for this report is *the registered rosters of these 14
+teams*. The list is ordered by country (A to Z), then by shirt number within
+each country.
+
+```{r read-data}
+#| echo: false
+vnl <- read.csv("VNL_2025_men_rosters.csv", stringsAsFactors = FALSE,
+                encoding = "UTF-8")
+
+vnl <- vnl[order(vnl$team, vnl$shirt), ]
+
+vnl$list_order <- 1:nrow(vnl)
+rownames(vnl) <- NULL
+
+N <- nrow(vnl)
+```
+
+```{r list-preview}
+#| echo: false
+knitr::kable(head(vnl[, c("list_order", "team", "shirt", "name", "position",
+                          "height_cm")], 8),
+             caption = "First rows of the list (Argentina).")
+```
+
+### Population mean and variance
+
+These are known here only because the full list is available. This is used to check
+how close each sample is to the truth.
+
+```{r population}
+#| echo: false
+y     <- vnl$height_cm
+ybarU <- mean(y)
+S2    <- var(y)
+c(mean = ybarU, S2 = S2, S = sqrt(S2))
+```
+
+The population mean height is **`r sprintf("%.2f", ybarU)` cm** and the population
+variance is $S^2 =$ **`r sprintf("%.2f", S2)` cm²** ($S$ = `r sprintf("%.2f", sqrt(S2))` cm).
+
+## 2. Systematic sample
+
+With $n = 14$, the sampling interval is $k = N/n = 196/14 = 14$, a whole number,
+so every possible sample has exactly 14 players. I chose a random start $r$
+between 1 and $k$ and took rows $r, r + k, r + 2k, \dots$
+
+```{r systematic}
+#| echo: false
+n <- 14
+k <- N / n 
+
+r <- sample(1:k, 1)
+
+sys_rows   <- seq(from = r, to = N, by = k)
+sys_sample <- vnl[sys_rows, ]
+
+knitr::kable(sys_sample[, c("list_order", "team", "shirt", "name",
+                            "position", "height_cm")], row.names = FALSE,
+             caption = "The systematic sample.")
+
+table(sys_sample$position)
+```
+
+Because every team has exactly 14 players, the start $r = `r r`$ picks the
+`r r`th player on **every** team. The sample happens to contain 0 setters, 2 liberos,
+5 middle blockers, 6 outside hitters and 1 opposite.
+
+### Estimate and estimated variance
+
+A single systematic sample has **no unbiased variance estimator**: once $r$ is
+chosen the whole sample is fixed, so only one of the $k$ possible
+samples is observed.
+
+```{r systematic-estimates}
+#| echo: false
+ybar_sys <- mean(sys_sample$height_cm)
+f <- n / N 
+
+v_sys_est <- (1 - f) * var(sys_sample$height_cm) / n
+
+d <- diff(sys_sample$height_cm)
+v_sys_sd <- (1 - f) * sum(d^2) / (2 * n * (n - 1))
+
+# 95% confidence interval
+ci_sys <- ybar_sys + c(-1, 1) * qnorm(0.975) * sqrt(v_sys_est)
+
+c(mean = ybar_sys, var_srs_formula = v_sys_est, var_succ_diff = v_sys_sd)
+ci_sys
+```
+
+The systematic estimate is **`r sprintf("%.2f", ybar_sys)` cm**, with an estimated
+variance of the mean of **`r sprintf("%.2f", v_sys_est)`** (standard error:
+`r sprintf("%.2f", sqrt(v_sys_est))` cm) or `r sprintf("%.2f", v_sys_sd)`
+The 95% confidence interval, (`r sprintf("%.2f", ci_sys[1])`,
+`r sprintf("%.2f", ci_sys[2])`) cm, contains the true mean.
+
+## 3. Periodicity check
+
+### Why this list could be periodic
+
+Two features of the list could cause periodicity:
+
+- **Team blocks of exactly 14.** Since $k = 14$ equals the roster length, each
+  possible sample takes the same roster slot from every team.
+- **Shirt numbers often follow position.** Setters often wear low numbers and
+  liberos certain numbers. If roster slot lined up with position, and position
+  strongly predicts height, a sample could be made up of either short or
+  tall players.
+
+### All k possible samples and the exact variance
+
+Arranging the population as a $k \times n$ matrix puts each possible systematic
+sample in one row: row $i$ holds units $i, i + k, i + 2k, \dots$ Each row has
+probability $1/k$, so the exact variance of the systematic mean is
+$$\operatorname{Var}(\bar y_{sys}) = \frac{1}{k}\sum_{i=1}^{k}(\bar y_i - \bar y_U)^2 .$$
+
+```{r all-samples}
+#| echo: false
+Y <- matrix(y, nrow = k, ncol = n)
+
+ybar_i  <- rowMeans(Y)
+var_sys <- mean((ybar_i - ybarU)^2)
+var_sys
+```
+The exact variance is 3.697131 as shown above.
+
+```{r samples-table}
+#| echo: false
+pos_mix <- t(sapply(1:k, function(r)
+  table(factor(vnl$position[seq(r, N, by = k)],
+               levels = c("L", "S", "OH", "OP", "MB")))))
+
+samples_tab <- data.frame(start_r        = 1:k,
+                          sample_mean    = round(ybar_i, 2),
+                          diff_from_true = round(ybar_i - ybarU, 2),
+                          pos_mix)
+knitr::kable(samples_tab,
+             caption = "All 14 possible systematic samples and their positions.")
+```
+
+```{r samples-plot, fig.cap = "Mean height of each possible systematic sample (k = 14). The red line is the true mean; the highlighted bar is the sample I drew."}
+#| echo: false
+barplot(ybar_i, names.arg = 1:k, ylim = c(185, 202), xpd = FALSE,
+        col = ifelse(1:k == r, "#F2665C", "#16857F"), border = NA,
+        xlab = "Random start r (roster slot)", ylab = "Sample mean height (cm)")
+abline(h = ybarU, col = "red", lwd = 2)
+box()
+```
+
+The 14 possible sample means range from **`r sprintf("%.2f", min(ybar_i))`** to
+**`r sprintf("%.2f", max(ybar_i))` cm**, all close to the true mean of
+`r sprintf("%.2f", ybarU)` cm. The shirt-number habits are real (slot 9 contains 6
+liberos and slot 12 contains 7 middle blockers), but each team numbers their
+players differently, so every possible sample still mixes positions.
+
+### Within/between decomposition and intraclass correlation
+
+The exact variance can also be written in two other ways. The first splits the
+total variation into the spread *within* each possible sample, $S^2_{wsy}$; the
+second uses the intraclass correlation $\rho$, which measures how similar the
+units in the same systematic sample are to each other:
+$$\operatorname{Var}(\bar y_{sys}) = \frac{(N-1)S^2 - k(n-1)S^2_{wsy}}{N}
+ = \frac{S^2}{n}\,\frac{N-1}{N}\,\bigl[1 + (n-1)\rho\bigr].$$
+These two values show how much each sample covers the range of heights. If the
+list were periodic with a period matching $k$, players in the same sample would
+be alike, giving $S^2_{wsy} < S^2$ and $\rho > 0$. If each sample contains a mix
+of short and tall players, then $S^2_{wsy} \geq S^2$ and $\rho \leq 0$. The code
+below computes both values and checks that the two formulas give the same exact
+variance as the direct calculation above.
+
+```{r rho}
+#| echo: false
+SSW    <- sum((Y - ybar_i)^2)
+S2_wsy <- SSW / (k * (n - 1))
+
+dev   <- Y - ybarU
+cross <- sum(rowSums(dev)^2 - rowSums(dev^2))
+rho   <- cross / ((n - 1) * (N - 1) * S2)
+
+var_check1 <- ((N - 1) * S2 - k * (n - 1) * S2_wsy) / N
+var_check2 <- S2 / n * (N - 1) / N * (1 + (n - 1) * rho)
+
+c(S2 = S2, S2_wsy = S2_wsy, rho = rho)
+c(direct = var_sys, within_between = var_check1, rho_formula = var_check2)
+```
+
+### Comparison with SRS
+
+```{r vs-srs}
+#| echo: false
+var_srs <- S2 / n * (1 - n / N)
+c(var_sys = var_sys, var_srs = var_srs, ratio = var_sys / var_srs,
+  threshold = -1 / (N - 1))
+```
+
+### Conclusion on periodicity
+
+| Check | Result | Reading |
+|:------|:-------|:--------|
+| Range of the 14 sample means | `r sprintf("%.1f", min(ybar_i))` to `r sprintf("%.1f", max(ybar_i))` cm | All close to the true mean |
+| Exact variance vs SRS | `r sprintf("%.2f", var_sys)` vs `r sprintf("%.2f", var_srs)` | Systematic is better than SRS |
+| $S^2_{wsy}$ vs $S^2$ | `r sprintf("%.2f", S2_wsy)` vs `r sprintf("%.2f", S2)` | Samples are internally diverse |
+| Intraclass correlation $\rho$ | `r sprintf("%.3f", rho)` | Below $-1/(N-1)$ = `r sprintf("%.4f", -1/(N-1))` |
+
+: Summary of the periodicity check.
+
+The list had a real risk of periodicity, because $k$ equals the roster length
+and shirt numbers partly follow position. However, the exact variance of the
+systematic mean (`r sprintf("%.2f", var_sys)`) is *lower* than the SRS variance
+(`r sprintf("%.2f", var_srs)`), and $\rho =$ `r sprintf("%.3f", rho)` is slightly negative.
+**There is no harmful periodicity at $k = 14$**: the list has some structure,
+but not enough to bias the systematic sample. This conclusion applies to the
+interval I used; other intervals could behave differently.
+
+## 4. Alternative design: stratified by position
+
+### Why stratify by position
+
+Height depends strongly on position: liberos and setters are much shorter than
+middle blockers and opposites. Players in the same position are similar to one
+another, and every player's position is recorded on the list, so position can
+be used to stratify before sampling. Teams, by contrast, all contain every
+position, so they would make poor strata.
+
+```{r strata}
+#| echo: false
+strata <- c("L", "S", "OH", "OP", "MB")
+vnl$position <- factor(vnl$position, levels = strata)
+
+N_h    <- as.numeric(table(vnl$position))  
+W_h    <- N_h / N                
+mean_h <- as.numeric(tapply(vnl$height_cm, vnl$position, mean))
+S2_h   <- as.numeric(tapply(vnl$height_cm, vnl$position, var))
+
+n_h <- round(n * W_h)
+
+strata_tab <- data.frame(position = strata, N_h = N_h, W_h = round(W_h, 3),
+                         mean = round(mean_h, 1), sd = round(sqrt(S2_h), 1),
+                         n_h = n_h)
+knitr::kable(strata_tab,
+             caption = "Strata (positions) and proportional allocation.")
+```
+
+```{r strata-plot, fig.cap = "Height by position. Positions differ a lot, while players within a position are similar."}
+#| echo: false
+boxplot(height_cm ~ position, data = vnl, col = "#16857F", border = "grey30",
+        names = c("Libero", "Setter", "Outside", "Opposite", "Middle"),
+        xlab = "Position", ylab = "Height (cm)")
+abline(h = ybarU, col = "red", lty = 2)
+```
+
+The standard deviation within each position is only
+`r sprintf("%.1f", min(sqrt(S2_h)))` to `r sprintf("%.1f", max(sqrt(S2_h)))` cm, compared with
+`r sprintf("%.1f", sqrt(S2))` cm overall.
+
+### The stratified sample
+
+I drew a simple random sample of $n_h$ players within each position. The
+estimate is the weighted average of the stratum sample means,
+$\bar y_{st} = \sum_h W_h \bar y_h$, and its estimated variance is
+$$\hat V(\bar y_{st}) = \sum_h W_h^2 \left(1 - \frac{n_h}{N_h}\right)\frac{s_h^2}{n_h}.$$
+
+```{r stratified}
+#| echo: false
+set.seed(2025)
+strat_rows <- unlist(lapply(1:5, function(h)
+  sample(which(vnl$position == strata[h]), n_h[h])))
+strat_sample <- vnl[strat_rows, ]
+
+knitr::kable(strat_sample[, c("list_order", "team", "name", "position",
+                              "height_cm")], row.names = FALSE,
+             caption = "The stratified sample.")
+
+ybar_h <- as.numeric(tapply(strat_sample$height_cm,
+                            strat_sample$position, mean))
+s2_h   <- as.numeric(tapply(strat_sample$height_cm,
+                            strat_sample$position, var))
+
+ybar_st <- sum(W_h * ybar_h)  
+v_st    <- sum(W_h^2 * (1 - n_h / N_h) * s2_h / n_h) 
+ci_st   <- ybar_st + c(-1, 1) * qnorm(0.975) * sqrt(v_st)
+
+var_st_exact <- sum(W_h^2 * (1 - n_h / N_h) * S2_h / n_h)
+
+c(mean = ybar_st, est_var = v_st, exact_var = var_st_exact)
+ci_st
+```
+
+The stratified estimate is **`r sprintf("%.2f", ybar_st)` cm**, with an estimated
+variance of the mean of **`r sprintf("%.2f", v_st)`** and a 95% confidence interval of
+(`r sprintf("%.2f", ci_st[1])`, `r sprintf("%.2f", ci_st[2])`) cm, which contains the true
+mean.
+
+## 5. Comparison of the two designs
+
+Both designs estimate the same quantity (mean height) from the same population
+with the same sample size, $n = 14$.
+
+```{r comparison}
+#| echo: false
+compare_tab <- data.frame(
+  design    = c("SRS (benchmark)", "Systematic (k = 14)",
+                "Stratified by position"),
+  estimate  = c(NA, ybar_sys, ybar_st),
+  est_var   = c(NA, v_sys_est, v_st),
+  exact_var = c(var_srs, var_sys, var_st_exact)
+)
+compare_tab$exact_SE <- sqrt(compare_tab$exact_var)
+knitr::kable(compare_tab, digits = 2,
+             caption = paste("Estimated variances (from the samples drawn)",
+                             "and exact variances (from the full list)."))
+
+RE <- var_sys / var_st_exact 
+Sw <- sum(W_h * S2_h) 
+n_equal <- Sw / (var_sys + Sw / N)
+c(relative_efficiency = RE, n_equal = n_equal)
+```
+
+```{r comparison-plot, fig.cap = "Exact variance of the estimated mean height for each design, n = 14."}
+#| echo: false
+barplot(c(SRS = var_srs, Systematic = var_sys, Stratified = var_st_exact),
+        col = c("grey70", "#2F6F8A", "#16857F"), border = NA,
+        ylab = "Exact variance of the estimated mean (cm²)")
+```
+
+**Estimated variances.** From the samples I drew, the estimated variance of the
+mean is `r sprintf("%.2f", v_sys_est)` for the systematic sample and
+`r sprintf("%.2f", v_st)` for the stratified sample. Each comes from a single random
+draw, so the ratio between them is noisy. The systematic value also relies on
+an approximation, since one systematic sample has no unbiased variance
+estimator.
+
+**Exact variances.** Because the full list is known, the exact variances give
+the true comparison: `r sprintf("%.2f", var_sys)` for systematic and
+`r sprintf("%.2f", var_st_exact)` for stratified (SRS: `r sprintf("%.2f", var_srs)`). The
+relative efficiency of stratified to systematic sampling is
+`r sprintf("%.2f", var_sys)` / `r sprintf("%.2f", var_st_exact)` = **`r sprintf("%.2f", RE)`**. A
+stratified sample of about **`r sprintf("%.0f", n_equal)` players** gives the same
+precision as a systematic sample of 14.
+
+## 6. Conclusion
+
+- **Systematic sampling works on this list.** Its exact variance
+  (`r sprintf("%.2f", var_sys)`) is lower than that of SRS (`r sprintf("%.2f", var_srs)`).
+- **Periodicity is not strong enough to rule it out.** Even though $k$ matches
+  the roster length, all 14 possible samples land near the true mean, and
+  $\rho =$ `r sprintf("%.3f", rho)`.
+- **Stratifying by position is the better design.** It is
+  `r sprintf("%.2f", RE)` times as efficient as systematic sampling, because position
+  explains most of the variation in height. It also has an unbiased variance
+  estimator, unlike a single systematic sample.
+
+**Limitations.** Four of the 18 VNL teams are missing, and rosters come from
+different competition weeks, so the results describe these 14 teams'
+registered rosters rather than all VNL players.
